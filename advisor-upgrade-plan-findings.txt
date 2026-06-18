@@ -1,0 +1,116 @@
+Tanzu Spring Advisor — Upgrade Plan Findings
+=============================================
+Date: 2026-06-16
+Project: spring-petclinic-4.0 (Spring Boot 4.0.x)
+
+SUMMARY
+-------
+The Tanzu Spring Advisor server does not yet have complete mappings for the
+Spring Boot 4.x ecosystem. The advisor cannot generate an upgrade plan from
+Spring Boot 4.0.x to 4.1.x.
+
+NOTE: The message "No upgrade plans available — your project seems to be up
+to date" is misleading — it means the advisor CANNOT generate a plan due to
+missing mappings, not that the project is genuinely current.
+
+
+ROOT CAUSE
+----------
+The advisor requires upgrade mapping chains for ALL transitive dependencies,
+not just the direct Spring Boot modular artifacts.
+
+The new Spring Boot 4.x modular artifacts require:
+  - hibernate-orm 7.2.x (for 4.0.x)  →  7.4.x (for 4.1.x)
+  - spring-framework 7.0.x
+  - micrometer
+  - spring-data-jpa, spring-data-commons
+  - junit, mockito, xmlunit, junit-platform
+  - jackson, jackson-annotations
+
+The Advisor server has no upgrade mappings configured for these transitive
+dependency version transitions (e.g. Hibernate ORM 7.x, Spring Framework 7.x).
+
+
+BLOCKING DEPENDENCIES (as reported by advisor)
+-----------------------------------------------
+The following Spring Boot modular artifacts block the upgrade plan because
+their transitive dependencies lack advisor mappings:
+
+  1. org.springframework.boot:spring-boot-hibernate
+       uses: hibernate-orm, spring-framework, spring-boot, micrometer
+
+  2. org.springframework.boot:spring-boot-http-client
+       uses: spring-framework, spring-boot, micrometer
+
+  3. org.springframework.boot:spring-boot-sql
+       uses: spring-framework, spring-boot, micrometer
+
+  4. org.springframework.boot:spring-boot-jpa-test
+       uses: spring-framework, spring-boot, micrometer
+
+  5. org.springframework.boot:spring-boot-jpa
+       uses: spring-framework, spring-boot, micrometer
+
+
+STEPS TAKEN
+-----------
+1. Ran: advisor upgrade-plan get
+   → Build config generated; upgrade plan blocked by missing mappings.
+
+2. Ran: advisor mapping create -c org.springframework.boot:spring-boot-hibernate
+   Ran: advisor mapping create -c org.springframework.boot:spring-boot-http-client
+   Ran: advisor mapping create -c org.springframework.boot:spring-boot-sql
+   Ran: advisor mapping create -c org.springframework.boot:spring-boot-hibernate (again)
+   → Generated .advisor/mappings/spring-boot.json covering the modular artifacts.
+
+3. Attempted env var: SPRING_ADVISOR_MAPPING_CUSTOM_0_FILEPATH=<path>/spring-boot.json
+   → Failed: "Some projects were already defined: [spring-boot]"
+     (slug conflict — env var path loaded on top of .advisor/mappings/ copy)
+
+4. Unset env var; added missing coordinates (spring-boot-http-client,
+   spring-boot-jpa-test) directly to .advisor/mappings/spring-boot.json.
+   → No startup error, but upgrade plan still blocked (same output).
+
+Conclusion: adding coordinates to the local mapping file is insufficient.
+The advisor server itself needs the transitive dependency mappings.
+
+
+OPTIONS TO RESOLVE
+------------------
+1. CONTACT ADMINISTRATOR (recommended)
+   Share .advisor/mappings/spring-boot.json with the Broadcom/Tanzu
+   administrator and request they publish upgrade mappings for:
+     - The Spring Boot 4.x modular artifacts
+     - hibernate-orm 7.x, spring-framework 7.x, micrometer, jackson, etc.
+   Reference docs:
+   https://techdocs.broadcom.com/us/en/vmware-tanzu/spring/tanzu-spring/commercial/spring-tanzu/app-advisor-custom-upgrades.html
+
+2. CHECK FOR NEWER ADVISOR CLI VERSION
+   A newer release may include built-in mappings for the Spring Boot 4.x
+   ecosystem.
+
+3. MANUAL UPGRADE (Spring Boot 4.0 → 4.1)
+   Since this is a minor version bump, the upgrade can be done manually
+   without relying on the advisor's automated recipes.
+
+
+GENERATED MAPPING FILE
+----------------------
+Location: .advisor/mappings/spring-boot.json
+Slug: spring-boot
+Covers coordinates:
+  - org.springframework.boot:spring-boot
+  - org.springframework.boot:spring-boot-hibernate
+  - org.springframework.boot:spring-boot-http-client
+  - org.springframework.boot:spring-boot-jdbc
+  - org.springframework.boot:spring-boot-jpa
+  - org.springframework.boot:spring-boot-jpa-test
+  - org.springframework.boot:spring-boot-persistence
+  - org.springframework.boot:spring-boot-sql
+  - org.springframework.boot:spring-boot-transaction
+
+Rewrite rules:
+  4.0.x → 4.1.x
+    requirements: hibernate-orm 7.2.x, spring-framework 7.0.x
+  4.1.x → (no further upgrade defined)
+    requirements: hibernate-orm 7.4.x, spring-framework 7.0.x
